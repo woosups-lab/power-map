@@ -1,12 +1,12 @@
 {
   "v": 1,
-  "generated": "2026-11-29T18:42:04.589Z",
-  "osmBase": "2026-11-29T18:39:45Z",
-  "hash": "9b5fdcb1f5754f32",
-  "bytes": 1931606,
+  "generated": "2026-12-06T18:43:23.237Z",
+  "osmBase": "2026-12-06T18:41:21Z",
+  "hash": "7fd3cd38c282546b",
+  "bytes": 1932227,
   "counts": {
     "lines": 4022,
     "subs": 1199,
-    "plants": 4248
+    "plants": 4253
   }
 }
