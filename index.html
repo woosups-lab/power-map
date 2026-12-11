@@ -86,6 +86,14 @@ body[data-role="viewer"] .admin-only{display:none!important}
 .lrow .btn.small{padding:4px 7px}
 .lrow .btn:disabled{opacity:.35;cursor:default}
 .lnew{display:flex;gap:8px}
+.land-sum{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.lp{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel);font-size:13px}
+.lp:last-child{border-bottom:0}
+.lp .a{min-width:0;overflow-wrap:anywhere;cursor:pointer}
+.lp .m{font-size:11px;color:var(--muted)}
+.lp .acts{grid-row:span 2}
+.chip.bad{background:var(--warn);color:var(--panel)}
+.land-picking #map{cursor:crosshair}
 .lnew input{flex:1;min-width:0}
 #gate{position:fixed;inset:0;z-index:3000;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
 #gate form{width:100%;max-width:340px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px;display:flex;flex-direction:column;gap:12px}
@@ -207,6 +215,7 @@ input[type=password],input[type=date]{width:100%;padding:8px 10px;border:1px sol
     <p class="status" id="infraStatus"></p>
     <h2>지적</h2>
     <div class="legend toggles">
+      <label><input type="checkbox" id="lvLand" checked><i style="background:none;border:2.5px solid #c2255c;height:8px"></i>사업부지 경계</label>
       <label><input type="checkbox" id="lvCadastre">지적도 (필지 경계)</label>
       <label><input type="checkbox" id="lvZoning">지적편집도 (용도지역)</label>
     </div>
@@ -236,6 +245,17 @@ input[type=password],input[type=date]{width:100%;padding:8px 10px;border:1px sol
     <div class="acts admin-only"><button class="btn small" id="btnDetailEdit">이름·주소·위치 수정</button><button class="btn small" id="btnSiteDel">현장 삭제</button></div>
     <p class="status" id="dDelStatus"></p>
     <p class="status" id="dMemo" style="white-space:pre-wrap"></p>
+    <h2>사업부지 필지</h2>
+    <div class="land-sum"><span id="dLandSum" class="hint"></span><button class="btn small" id="btnLandZoom" hidden>지도에서 보기</button></div>
+    <div class="card admin-only">
+      <label class="f">필지 주소 (한 줄에 하나, 엑셀에서 복사해 붙여넣어도 됨)
+        <textarea id="dLandIn" rows="4" placeholder="전남 영암군 삼호읍 난전리 123-4&#10;난전리 125&#10;126-2&#10;산 12"></textarea></label>
+      <label class="f">기본 주소 (번지나 ‘○○리 번지’만 적은 줄 앞에 붙음)<input type="text" id="dLandBase" placeholder="예: 전남 영암군 삼호읍 난전리"></label>
+      <div class="row"><button class="btn primary" id="btnLandAdd">필지 추가</button><button class="btn" id="btnLandPick">지도에서 필지 찍기</button></div>
+      <p class="status" id="dLandStatus"></p>
+    </div>
+    <div class="list" id="dLandList"></div>
+    <div class="acts admin-only" id="dLandActs" hidden><button class="btn small" id="btnLandRetry">못 찾은 필지 다시 받기</button><button class="btn small" id="btnLandClear">필지 모두 지우기</button></div>
     <h2>기록</h2>
     <div class="card admin-only">
       <label class="f">날짜<input type="date" id="dLogDate"></label>
@@ -386,6 +406,7 @@ input[type=password],input[type=date]{width:100%;padding:8px 10px;border:1px sol
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/jszip.min.js"></script>
+<script src="vendor/polygon-clipping.min.js"></script>
 <script src="vendor/maplibre-gl-csp.js"></script>
 <script src="vendor/leaflet-maplibre-gl.js"></script>
 <script src="vendor/supabase.js"></script>
@@ -414,7 +435,7 @@ const normStatus = s => STATUSES.includes(s) ? s : (OLD_STATUS[s] || STATUSES[0]
 /* 서버·저장본의 현장은 목록에 없는 값도 그대로 둔다. 목록이 늦게 받아진 기기가 값을 덮어쓰지 않게 하기 위함 */
 const keepCat = c => OLD_CAT[c] || c || UNCAT;
 const keepStatus = s => OLD_STATUS[s] || s || STATUSES[0];
-const normSite = s => ({...s, category:keepCat(s.category), status:keepStatus(s.status), logs:s.logs||[], files:s.files||[]});
+const normSite = s => ({...s, category:keepCat(s.category), status:keepStatus(s.status), logs:s.logs||[], files:s.files||[], parcels:s.parcels||[]});
 const strictSite = s => ({...normSite(s), category:normCat(s.category), status:normStatus(s.status)});
 const ROUTE_COLORS = ["#0b6bcb","#e8590c","#2f9e44"];
 const STORE = "gridsite.sites.v1";   // 서버 연결 전 이 기기에만 저장하던 현장 (올리기 안내에 사용)
@@ -524,6 +545,7 @@ for(const [k,l] of Object.entries(bases)) if(l && l.on && k!=="vector") l.on("ti
 });
 map.attributionControl.addAttribution("전력설비: OpenStreetMap 기여자 (ODbL)");
 const siteLayer = L.layerGroup().addTo(map);
+const landLayer = L.layerGroup();   // 사업부지: 필지(옅게)와 합친 외곽선(굵게)
 const voltLayers = {"765":L.layerGroup(),"345":L.layerGroup(),"154":L.layerGroup(),"66":L.layerGroup(),"unk":L.layerGroup()};
 const subLayer = L.layerGroup();
 const plantBig = L.layerGroup(), plantSmall = L.layerGroup();
@@ -540,6 +562,7 @@ function sitePopup(s){
   const stage=(STATUSES.includes(s.status)?STATUSES:[...STATUSES,s.status]).map(v=>`<option${v===s.status?" selected":""}>${esc(v)}</option>`).join("");
   return `<b>${esc(s.name)}</b><br><span style="color:#5d6b7a">${esc(s.category)}${s.capacity? " · "+esc(s.capacity):""}</span>
    <label class="pop-stage">진행 단계<select onchange="App.setStage('${s.id}',this.value)"${isAdmin()?"":" disabled"}>${stage}</select></label>
+   ${landOk(s).length? `<br>사업부지 필지 ${landOk(s).length}개 · ${fmtArea(landArea(s))}`:""}
    ${s.address? `<br>${esc(s.address)}`:""}${s.memo? `<br><i>${esc(s.memo)}</i>`:""}
    <br><span style="font-family:monospace;font-size:11px">${s.lat.toFixed(6)}, ${s.lng.toFixed(6)}</span>
    <div class="pop-actions">
@@ -556,6 +579,7 @@ function renderMarkers(){
     m.bindTooltip(s.name,{direction:"top",offset:[0,-16]});
     m.addTo(siteLayer); markers.set(s.id,m);
   }
+  renderLand();
 }
 
 /* ---------- 현장 목록 ---------- */
@@ -653,8 +677,16 @@ function renderList(){
   renderFilters();
   renderEndSelects();
 }
-$("#siteList").addEventListener("click", e=>{ const it=e.target.closest(".item[data-id]"); if(it) focusSite(it.dataset.id); });
-$("#siteList").addEventListener("keydown", e=>{ if(e.key==="Enter"){ const it=e.target.closest(".item[data-id]"); if(it) focusSite(it.dataset.id);} });
+/* 목록에서 현장을 누르면 지도를 그 현장으로 옮기고 바로 상세 화면을 엶 */
+function openSite(id){
+  const s=sites.find(x=>x.id===id); if(!s) return;
+  if(!markers.has(id)) resetFilter();
+  const g=landOk(s).length && landUnion(s);
+  if(g) map.fitBounds(L.polygon(toLL(g)).getBounds().pad(.2)); else map.setView([s.lat,s.lng], Math.max(map.getZoom(),13));
+  detail(id);
+}
+$("#siteList").addEventListener("click", e=>{ const it=e.target.closest(".item[data-id]"); if(it) openSite(it.dataset.id); });
+$("#siteList").addEventListener("keydown", e=>{ if(e.key==="Enter"){ const it=e.target.closest(".item[data-id]"); if(it) openSite(it.dataset.id);} });
 $("#q").addEventListener("input",applyFilter);
 
 function focusSite(id){
@@ -1332,6 +1364,211 @@ $("#mapQ").addEventListener("focus",()=>{ if(searchResults.length) $("#mapResult
 $("#btnPinPick").onclick=()=>{ pinPicking=true; map.getContainer().style.cursor="crosshair"; if(isMobile()) $("#panel").classList.add("collapsed"); };
 map.on("click",e=>{ if(!pinPicking) return; pinPicking=false; map.getContainer().style.cursor=""; pinAt(e.latlng); });
 
+/* ---------- 사업부지 필지 ----------
+   필지 주소 → 브이월드 주소 API로 좌표 → 연속지적도(LP_PA_CBND_BUBUN)에서 그 좌표의 필지 경계를 받아 현장 문서에 저장.
+   필지는 옅게, 합친 바깥 테두리는 굵게 그린다. 경계는 한 번 받으면 저장되므로 다시 받지 않는다.
+   필지: {id, addr(입력 주소), full(브이월드 주소), pnu, st:"wait"|"ok"|"none"|"mismatch"|"err", a(㎡), g(MultiPolygon [경도,위도])} */
+const VW_DATA="https://api.vworld.kr/req/data", PYEONG=3.305785;
+const landOk = s => (s.parcels||[]).filter(p=>p.st==="ok" && p.g);
+const fmtArea = m2 => `${Math.round(m2).toLocaleString()}㎡ (${Math.round(m2/PYEONG).toLocaleString()}평)`;
+/* 면적: 위도에 맞춘 평면 근사(필지 크기에서는 오차가 매우 작음) */
+function polyArea(mp){
+  let sum=0;
+  for(const poly of mp) poly.forEach((ring,ri)=>{
+    const lat0=ring[0][1]*Math.PI/180, kx=111320*Math.cos(lat0), ky=110574; let a=0;
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++) a+=(ring[j][0]*kx)*(ring[i][1]*ky)-(ring[i][0]*kx)*(ring[j][1]*ky);
+    sum+=(ri?-1:1)*Math.abs(a/2);
+  });
+  return sum;
+}
+const unionCache=new Map();   // 현장ID → {key, geom}
+function landUnion(s){
+  const ok=landOk(s), key=ok.map(p=>p.id).join(",");
+  const c=unionCache.get(s.id); if(c && c.key===key) return c.geom;
+  let geom=null;
+  try{ geom=ok.length ? (window.polygonClipping ? polygonClipping.union(...ok.map(p=>p.g)) : ok.flatMap(p=>p.g)) : null; }
+  catch(e){ geom=ok.flatMap(p=>p.g); }   // 합치기에 실패하면 필지 테두리를 그대로 씀
+  unionCache.set(s.id,{key,geom}); return geom;
+}
+const landArea = s => { const g=landUnion(s); return g? polyArea(g) : 0; };
+const toLL = mp => mp.map(poly=>poly.map(ring=>ring.map(([x,y])=>[y,x])));
+function renderLand(){
+  landLayer.clearLayers();
+  for(const s of visibleSites()){
+    const ok=landOk(s); if(!ok.length) continue;
+    const c=catColor(s.category), open=()=>{ if(!landPicking) markers.get(s.id)?.openPopup(); };
+    for(const p of ok) L.polygon(toLL(p.g),{color:c,weight:1,opacity:.7,fillColor:c,fillOpacity:.18,interactive:false}).addTo(landLayer);
+    L.polygon(toLL(landUnion(s)),{color:c,weight:4,opacity:.95,fill:true,fillOpacity:0})
+      .bindTooltip(`${s.name} 사업부지 · ${fmtArea(landArea(s))}`,{sticky:true}).on("click",open).addTo(landLayer);
+  }
+}
+bindToggle("lvLand", on=> on?map.addLayer(landLayer):map.removeLayer(landLayer));
+
+/* 붙여넣은 글에서 필지 주소를 뽑음. 엑셀 칸(탭)은 주소처럼 보이는 칸과 번지 칸만 이어 붙인다 */
+const JIBUN_RE=/^(산\s*)?\d+(-\d+)?(번지)?$/;
+const ADDR_RE=/[가-힣]+(특별시|광역시|특별자치시|특별자치도|도|시|군|구|읍|면|동|리|가)$/;
+function parseParcelText(text, base){
+  const out=[];
+  base=base.trim().replace(/\s+/g," ");
+  const baseTokens=base?base.split(" "):[];
+  const upper=baseTokens.length && /(동|리|가)$/.test(baseTokens.at(-1)) ? baseTokens.slice(0,-1) : baseTokens;   // 기본 주소에서 리·동을 뺀 앞부분
+  for(const raw of text.split(/\r?\n/)){
+    let cells=raw.split("\t").map(c=>c.trim()).filter(Boolean);
+    if(cells.length>1){   // 엑셀 한 줄: 주소 조각 칸들 + 첫 번지 칸
+      const parts=[]; let jb="";
+      for(const c of cells){ const w=c.replace(/\s+/g," ");
+        if(!jb && JIBUN_RE.test(w.replace(/\s/g,""))){ jb=w; break; }
+        if(w.split(" ").every(x=>ADDR_RE.test(x)||JIBUN_RE.test(x.replace(/\s/g,"")))) parts.push(w);
+        if(/\d/.test(w) && w.split(" ").some(x=>ADDR_RE.test(x))){ parts.push(w); jb="_"; break; }   // 한 칸에 주소 전체
+      }
+      if(!jb) continue;   // 머리글 같은 줄
+      cells=[[...parts, jb==="_"?"":jb].join(" ").trim()];
+    }
+    let line=(cells[0]||"").replace(/\s+/g," ").replace(/번지$/,"").replace(/(\d)\s*번지/,"$1").trim();
+    if(!line || !/\d/.test(line)) continue;
+    line=line.replace(/산\s+(\d)/,"산$1").replace(/(\d)-0+$/,"$1");   // "산 12" → "산12", "4-0" → "4"
+    const tok=line.split(" ");
+    if(JIBUN_RE.test(tok[0])) line=[...baseTokens,line].join(" ");                       // "123-4", "산12"
+    else if(/(동|리|가)$/.test(tok[0]) && !tok.some(x=>/(도|시|군|구)$/.test(x))) line=[...upper,line].join(" ");   // "난전리 123"
+    out.push(line.trim());
+  }
+  return [...new Set(out)];
+}
+/* 기본 주소 제안: 현장 주소에서 리·동까지 */
+function suggestBase(s){
+  const tok=(s.landBase||s.address||"").trim().split(/\s+/);
+  if(s.landBase) return s.landBase;
+  const i=tok.findLastIndex(x=>/(동|리|가)$/.test(x));
+  return i>=0 ? tok.slice(0,i+1).join(" ") : "";
+}
+const normJibun = s => String(s||"").replace(/\s+/g,"");
+function jibunMatch(want,cand){
+  const s=normJibun(cand); if(!s) return false;
+  return s===want || (s.startsWith(want) && !/^[0-9-]/.test(s.slice(want.length)));
+}
+const roundG = mp => mp.map(poly=>poly.map(ring=>ring.map(([x,y])=>[+x.toFixed(6),+y.toFixed(6)])));
+async function vwParcelAt(lng,lat){
+  const j=await jsonp(`${VW_DATA}?${vwParams({service:"data",request:"GetFeature",data:"LP_PA_CBND_BUBUN",version:"2.0",size:"10",page:"1",
+    geometry:"true",attribute:"true",crs:"EPSG:4326",geomFilter:`POINT(${lng} ${lat})`})}`);
+  const r=j?.response;
+  if(!r) throw new Error("브이월드 응답이 없습니다");
+  if(r.status==="NOT_FOUND") return [];
+  if(r.status!=="OK") throw Object.assign(new Error(r.error?.text||"브이월드 오류"),{fatal:r.status==="ERROR"});
+  return (r.result?.featureCollection?.features||[]).filter(f=>f.geometry);
+}
+const featGeom = f => roundG(f.geometry.type==="Polygon"?[f.geometry.coordinates]:f.geometry.coordinates);
+const featJibun = f => { const p=f.properties||{}; return [p.jibun,p.JIBUN,String(p.addr||"").trim().split(/\s+/).pop()]; };
+async function fetchParcel(p){
+  const want=normJibun(p.addr.split(" ").slice(/^산$/.test(p.addr.split(" ").at(-2)||"")?-2:-1).join(""));
+  const g=await jsonp(`${VW_ADDRESS}?${vwParams({service:"address",request:"getcoord",version:"2.0",crs:"epsg:4326",refine:"true",simple:"false",type:"parcel",address:p.addr})}`);
+  const r=g?.response;
+  if(!r) throw new Error("브이월드 응답이 없습니다");
+  if(r.status==="NOT_FOUND") return Object.assign(p,{st:"none"});
+  if(r.status!=="OK") throw Object.assign(new Error(r.error?.text||"브이월드 오류"),{fatal:r.status==="ERROR"});
+  const feats=await vwParcelAt(+r.result.point.x,+r.result.point.y);
+  let hit=feats.find(f=>featJibun(f).some(c=>jibunMatch(want,c)));
+  if(!hit && feats.length===1 && !featJibun(feats[0]).some(Boolean)) hit=feats[0];
+  if(!hit) return Object.assign(p,{st:feats.length?"mismatch":"none",full:r.refined?.text||""});
+  const g2=featGeom(hit);
+  return Object.assign(p,{st:"ok",pnu:hit.properties?.pnu||"",full:hit.properties?.addr||r.refined?.text||"",g:g2,a:Math.round(polyArea(g2))});
+}
+/* 대기 중인 필지를 차례로 받음 (브이월드 사용량 제한 때문에 하나씩) */
+let landBusy=false;
+async function runLandQueue(){
+  if(landBusy || !isAdmin()) return;
+  if(!vwKey()) return setStatus("#dLandStatus","브이월드 인증키가 설정되어 있지 않아 필지 경계를 받을 수 없습니다.",true);
+  if(isOffline()) return setStatus("#dLandStatus","필지 경계를 받으려면 인터넷이 필요합니다. 연결되면 ‘못 찾은 필지 다시 받기’를 누르세요.",true);
+  landBusy=true;
+  try{
+    for(;;){
+      const todo=sites.flatMap(s=>(s.parcels||[]).filter(p=>p.st==="wait").map(p=>[s,p]));
+      if(!todo.length) break;
+      const [s,p]=todo[0], n=todo.length;
+      if(curDetail===s.id) setStatus("#dLandStatus",`필지 경계 받는 중… 남은 ${n}개 (${p.addr})`);
+      try{ await fetchParcel(p); }
+      catch(e){ p.st="err"; if(e.fatal){ setStatus("#dLandStatus","브이월드 오류: "+e.message+" (인증키·사이트 주소 등록을 확인하세요)",true); todo.forEach(([,q])=>{ if(q.st==="wait") q.st="err"; }); }
+        else await new Promise(ok=>setTimeout(ok,800)); }
+      if(p.st==="ok" && s.parcels.some(q=>q!==p && q.st==="ok" && q.pnu && q.pnu===p.pnu)) s.parcels=s.parcels.filter(q=>q!==p);   // 같은 필지 중복
+      if(n%5===1 || n===1){ refreshAll(); if(curDetail===s.id) renderLandDetail(); }
+    }
+  } finally {
+    landBusy=false; refreshAll();
+    const s=curSite(); if(s){ renderLandDetail();
+      const bad=s.parcels.filter(p=>p.st!=="ok").length;
+      setStatus("#dLandStatus",bad?`끝났습니다. 경계를 찾지 못한 필지 ${bad}개는 목록에서 주소를 확인해 주세요.`:"필지 경계를 모두 받았습니다.",!!bad); }
+  }
+}
+const LAND_ST={wait:["받는 중",""],ok:["",""],none:["주소 없음","bad"],mismatch:["지번 불일치","bad"],err:["받기 실패","bad"]};
+function renderLandDetail(){
+  const s=curSite(); if(!s) return;
+  const ps=s.parcels||[], ok=landOk(s), bad=ps.filter(p=>p.st!=="ok"&&p.st!=="wait").length, ro=!isAdmin();
+  $("#dLandSum").textContent=ps.length?`필지 ${ps.length}개${ok.length?` · 면적 ${fmtArea(landArea(s))}`:""}${bad?` · 못 찾음 ${bad}`:""}`:"아직 등록된 필지가 없습니다.";
+  $("#btnLandZoom").hidden=!ok.length;
+  $("#dLandActs").hidden=ro||!ps.length; $("#btnLandRetry").hidden=!bad;
+  if(!$("#dLandBase").value || $("#dLandBase").dataset.site!==s.id){ $("#dLandBase").value=suggestBase(s); $("#dLandBase").dataset.site=s.id; }
+  $("#dLandList").hidden=!ps.length;
+  if(!ro && !landBusy && ps.some(p=>p.st==="wait")) setTimeout(runLandQueue,0);   // 받다가 앱을 닫은 경우 이어서 받음
+  $("#dLandList").innerHTML=ps.map(p=>{ const [lbl,cls]=LAND_ST[p.st]||["",""];
+    return `<div class="lp" data-id="${esc(p.id)}"><div class="a" data-act="go">${esc(p.addr)}</div>
+      <div class="acts">${lbl?`<span class="chip ${cls}">${lbl}</span>`:""}${ro?"":`<button class="btn small" data-act="del" aria-label="필지 삭제">삭제</button>`}</div>
+      <div class="m">${p.st==="ok"?`${(p.a||0).toLocaleString()}㎡`+(p.full&&p.full.split(" ").pop()!==p.addr.split(" ").pop()?` · ${esc(p.full)}`:""):p.st==="mismatch"?`가까운 필지: ${esc(p.full||"")} — 번지를 확인하세요`:p.st==="none"?"브이월드에서 이 주소를 찾지 못했습니다":p.st==="err"?"다시 받기를 눌러 주세요":""}</div></div>`; }).join("");
+}
+function zoomLand(s){ const g=landUnion(s); if(!g) return; map.fitBounds(L.polygon(toLL(g)).getBounds().pad(.15)); if(isMobile()) $("#panel").classList.add("collapsed"); }
+$("#btnLandZoom").onclick=()=>{ const s=curSite(); if(s){ if(!map.hasLayer(landLayer)){ $("#lvLand").checked=true; $("#lvLand").dispatchEvent(new Event("change")); } zoomLand(s); } };
+$("#btnLandAdd").onclick=()=>{
+  const s=curSite(); if(!s||!isAdmin()) return;
+  const base=$("#dLandBase").value.trim(), list=parseParcelText($("#dLandIn").value,base);
+  if(!list.length) return setStatus("#dLandStatus","필지 주소를 찾지 못했습니다. 한 줄에 하나씩 ‘○○리 123-4’처럼 적어 주세요.",true);
+  const have=new Set(s.parcels.map(p=>normJibun(p.addr))), add=list.filter(a=>!have.has(normJibun(a)));
+  if(base) s.landBase=base;
+  s.parcels.push(...add.map(addr=>({id:uid(),addr,st:"wait"})));
+  $("#dLandIn").value=""; refreshAll(); renderLandDetail();
+  setStatus("#dLandStatus",`${add.length}개를 추가했습니다${list.length>add.length?` (이미 있는 ${list.length-add.length}개 제외)`:""}. 경계를 받는 중입니다…`);
+  runLandQueue();
+};
+$("#btnLandRetry").onclick=()=>{ const s=curSite(); if(!s||!isAdmin()) return; s.parcels.forEach(p=>{ if(p.st!=="ok") p.st="wait"; }); renderLandDetail(); runLandQueue(); };
+$("#btnLandClear").onclick=()=>armDelete($("#btnLandClear"),"필지 모두 지우기",()=>{ const s=curSite(); if(!s||!isAdmin()) return; s.parcels=[]; refreshAll(); renderLandDetail(); setStatus("#dLandStatus","필지를 모두 지웠습니다."); });
+$("#dLandList").addEventListener("click",e=>{
+  const s=curSite(), row=e.target.closest(".lp"), act=e.target.closest("[data-act]")?.dataset.act; if(!s||!row||!act) return;
+  const p=s.parcels.find(x=>x.id===row.dataset.id); if(!p) return;
+  if(act==="del" && isAdmin()){ s.parcels=s.parcels.filter(x=>x!==p); refreshAll(); renderLandDetail(); }
+  if(act==="go" && p.g){ map.fitBounds(L.polygon(toLL(p.g)).getBounds().pad(.6)); if(isMobile()) $("#panel").classList.add("collapsed"); }
+});
+/* 지도에서 필지 찍기: 누른 곳의 필지를 넣고, 이미 있는 필지면 뺌 */
+let landPicking=null;
+function setLandPick(id){
+  landPicking=id; document.body.classList.toggle("land-picking",!!id);
+  $("#btnLandPick").textContent=id?"찍기 끝내기":"지도에서 필지 찍기";
+  $("#btnLandPick").classList.toggle("primary",!!id);
+  if(!id) setStatus("#dLandStatus","");
+  if(id){ if(!map.hasLayer(landLayer)){ $("#lvLand").checked=true; $("#lvLand").dispatchEvent(new Event("change")); }
+    const s=curSite(); if(s && landOk(s).length) zoomLand(s); else if(s && map.getZoom()<16) map.setView([s.lat,s.lng],16);
+    setStatus("#dLandStatus","지도에서 필지를 누르면 사업부지에 넣고, 다시 누르면 뺍니다. 지적도를 켜면 경계가 보여 찍기 쉽습니다.");
+    if(isMobile()) $("#panel").classList.add("collapsed"); }
+}
+$("#btnLandPick").onclick=()=>{
+  if(!isAdmin()) return;
+  if(landPicking) return setLandPick(null), setStatus("#dLandStatus","");
+  if(!vwKey()) return setStatus("#dLandStatus","브이월드 인증키가 설정되어 있지 않습니다.",true);
+  setLandPick(curDetail);
+};
+map.on("click",async e=>{
+  if(!landPicking || pinPicking || picking) return;
+  const s=sites.find(x=>x.id===landPicking); if(!s||!isAdmin()) return setLandPick(null);
+  if(isOffline()) return setStatus("#dLandStatus","인터넷이 필요합니다.",true);
+  const tip=L.tooltip({permanent:true,direction:"top"}).setLatLng(e.latlng).setContent("필지 확인 중…").addTo(map);
+  try{
+    const f=(await vwParcelAt(e.latlng.lng,e.latlng.lat))[0];
+    if(!f){ tip.setContent("이곳에는 필지가 없습니다"); return setTimeout(()=>tip.remove(),1500); }
+    const pnu=f.properties?.pnu||"", full=f.properties?.addr||"", g=featGeom(f);
+    const old=s.parcels.find(p=>p.st==="ok" && ((pnu&&p.pnu===pnu) || normJibun(p.full||p.addr)===normJibun(full)));
+    if(old){ s.parcels=s.parcels.filter(p=>p!==old); tip.setContent("뺐습니다: "+full); }
+    else { s.parcels.push({id:uid(),addr:full,full,pnu,st:"ok",g,a:Math.round(polyArea(g))}); tip.setContent("넣었습니다: "+full); }
+    refreshAll(); if(curDetail===s.id) renderLandDetail();
+  }catch(err){ tip.setContent("필지를 받지 못했습니다: "+err.message); }
+  setTimeout(()=>tip.remove(),1500);
+});
+
 /* ---------- 지적도·지적편집도 (브이월드 WMS) ---------- */
 const VW_WMS="https://api.vworld.kr/req/wms";
 const PARCEL_DEFS={
@@ -1384,6 +1621,8 @@ function renderDetail(){
   $("#dName").textContent=s.name;
   $("#dInfo").textContent=[s.capacity,s.address].filter(Boolean).join(" · ");
   $("#dMemo").textContent=s.memo||"";
+  if(landPicking && landPicking!==s.id) setLandPick(null);
+  renderLandDetail();
   const cat=$("#dCat"); setSelect(cat,s.category); setSelect($("#dStatus"),s.status); cat.disabled=ro; $("#dStatus").disabled=ro;
   $("#dLogDate").value=$("#dFileDate").value=today();
   const logs=s.logs.slice().sort((a,b)=>b.date.localeCompare(a.date));
@@ -1939,6 +2178,7 @@ netUI();
 /* ---------- 탭·모바일·설정 ---------- */
 function showTab(t){
   if(t==="add" && !isAdmin()) t="sites";
+  if(t!=="detail" && landPicking) setLandPick(null);
   document.querySelectorAll(".tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===t));
   document.querySelectorAll(".view").forEach(v=>v.hidden=v.dataset.view!==t);
   $("#panel").classList.remove("collapsed");
