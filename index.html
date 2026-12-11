@@ -677,8 +677,16 @@ function renderList(){
   renderFilters();
   renderEndSelects();
 }
-$("#siteList").addEventListener("click", e=>{ const it=e.target.closest(".item[data-id]"); if(it) focusSite(it.dataset.id); });
-$("#siteList").addEventListener("keydown", e=>{ if(e.key==="Enter"){ const it=e.target.closest(".item[data-id]"); if(it) focusSite(it.dataset.id);} });
+/* 목록에서 현장을 누르면 지도를 그 현장으로 옮기고 바로 상세 화면을 엶 */
+function openSite(id){
+  const s=sites.find(x=>x.id===id); if(!s) return;
+  if(!markers.has(id)) resetFilter();
+  const g=landOk(s).length && landUnion(s);
+  if(g) map.fitBounds(L.polygon(toLL(g)).getBounds().pad(.2)); else map.setView([s.lat,s.lng], Math.max(map.getZoom(),13));
+  detail(id);
+}
+$("#siteList").addEventListener("click", e=>{ const it=e.target.closest(".item[data-id]"); if(it) openSite(it.dataset.id); });
+$("#siteList").addEventListener("keydown", e=>{ if(e.key==="Enter"){ const it=e.target.closest(".item[data-id]"); if(it) openSite(it.dataset.id);} });
 $("#q").addEventListener("input",applyFilter);
 
 function focusSite(id){
