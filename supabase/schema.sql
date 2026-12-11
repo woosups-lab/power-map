@@ -87,3 +87,10 @@ begin
 end $$;
 revoke all on function public.set_viewer_password(text) from public, anon;
 grant execute on function public.set_viewer_password(text) to authenticated;
+
+-- 서버 멈춤 방지: keepalive.yml이 로그인 없이 부른다. 실제로 표를 한 번 읽어 Supabase가 '사용 중'으로 보게 하고, 아무 데이터도 돌려주지 않는다.
+create or replace function public.keepalive() returns boolean
+language sql security definer set search_path = ''
+as $$ select exists (select 1 from public.sites limit 1) or true $$;
+revoke all on function public.keepalive() from public;
+grant execute on function public.keepalive() to anon, authenticated;

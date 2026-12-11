@@ -37,7 +37,7 @@ Actions 탭의 Run workflow로 바로 실행할 수도 있습니다.
 - 이용자는 공용 계정 비밀번호로, 관리자는 자기 이메일로 로그인합니다. 신규 가입은 막혀 있습니다.
 - 서버 주소, 공개 키, 이용자 계정 주소는 저장소가 아니라 GitHub Secret(SUPABASE_URL, SUPABASE_KEY, VIEWER_EMAIL)에 두고 배포할 때 `config.json`에 넣습니다.
 - 무료 플랜에는 자동 백업이 없으니 관리자는 전체 백업 ZIP을 가끔 받아 둡니다.
-- `keepalive.yml`이 주 2회 서버에 접속해 1주일 미사용 일시정지를 막습니다.
+- `keepalive.yml`이 주 2회 서버의 `keepalive` 함수를 불러 1주일 미사용 일시정지를 막습니다. 응답이 200이 아니면 실패로 표시되어 GitHub에서 알림 메일이 옵니다.
 
 ## 데이터 출처
 
