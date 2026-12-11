@@ -11,7 +11,7 @@ const NET_TIMEOUT = 4000;
 const ASSETS = [
   "./", "manifest.webmanifest", "config.json", "vendor/supabase.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png",
-  "vendor/jszip.min.js", "vendor/leaflet-maplibre-gl.js",
+  "vendor/jszip.min.js", "vendor/polygon-clipping.min.js", "vendor/leaflet-maplibre-gl.js",
   "vendor/maplibre-gl-csp.js", "vendor/maplibre-gl-csp-worker.js", "vendor/maplibre-gl.css",
   "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css",
   "vendor/leaflet/images/layers.png", "vendor/leaflet/images/layers-2x.png",
