@@ -20,7 +20,7 @@ jobs:
         run: |
           # 로그인 없이 부를 수 있는 keepalive 함수로 표를 실제로 읽는다 (401로 막히면 사용으로 치지 않음)
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive" \
-            -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" -H "Content-Type: application/json" -d '{}') || code="접속 실패"
+            -H "apikey: $SUPABASE_KEY" -H "Content-Type: application/json" -d '{}') || code="접속 실패"
           echo "응답 $code"
           if [ "$code" != "200" ]; then
             echo "::error::서버가 응답하지 않습니다($code). Supabase 대시보드에서 프로젝트가 일시정지됐는지 확인하고, 404면 supabase/schema.sql을 다시 실행하세요."
