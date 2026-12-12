@@ -104,11 +104,14 @@ body[data-role="viewer"] .admin-only{display:none!important}
 .other-maps button[data-m="kakao"]{color:#1e1e1e;background:#fee500}
 @media (prefers-color-scheme: dark){ .other-maps button[data-m="kakao"]{color:#1e1e1e} }
 .base-tog button[data-b="lbl"]:not(.on){color:var(--muted)}
-.leaflet-tooltip.land-box{padding:0;border:0;background:none;box-shadow:none}
-.leaflet-tooltip.land-box::before{display:none}
-.land-box .lb{background:var(--panel);color:var(--fg);border:2px solid;border-radius:6px;padding:5px 8px;font-size:11px;line-height:1.45;
-  width:max-content;max-width:200px;white-space:normal;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer}
+.leaflet-marker-icon.land-box{width:0!important;height:0!important;background:none;border:0}
+.land-box .lb{position:absolute;left:0;bottom:4px;transform:translateX(-50%);touch-action:none;user-select:none;-webkit-user-select:none;background:var(--panel);color:var(--fg);border:2px solid;border-radius:6px;padding:5px 8px;font-size:11px;line-height:1.45;
+  width:max-content;max-width:200px;white-space:normal;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:grab}
 .land-box .t{font-weight:700;font-size:12px;display:flex;align-items:center;gap:5px}
+.land-box .t span{flex:1;min-width:0}
+.land-box .bx{border:0;background:none;color:var(--muted);font-size:15px;line-height:1;padding:0 2px;cursor:pointer;margin:-2px -2px 0 0}
+.land-box .bx:hover{color:var(--fg)}
+.leaflet-dragging .land-box .lb,.land-box.leaflet-drag-target .lb{cursor:grabbing}
 .land-box .t i{width:8px;height:8px;border-radius:50%;flex:none}
 .land-box .j{color:var(--muted);overflow-wrap:anywhere}
 .lnew input{flex:1;min-width:0}
@@ -1495,7 +1498,7 @@ function renderLand(){
     const c=catColor(s.category), open=()=>{ if(!landPicking) markers.get(s.id)?.openPopup(); };
     for(const p of ok) L.polygon(toLL(p.g),{color:c,weight:1,opacity:.7,fillColor:c,fillOpacity:.18,interactive:false}).addTo(landLayer);
     const outline=L.polygon(toLL(landUnion(s)),{color:c,weight:4,opacity:.95,fill:true,fillOpacity:0}).on("click",open).addTo(landLayer);
-    if(showLandBox && map.getZoom()>=LANDBOX_ZOOM) landBox(s,ok,c,outline.getBounds()).addTo(landLayer);
+    if(showLandBox && map.getZoom()>=LANDBOX_ZOOM && !boxPrefs[s.id]?.hide) landBox(s,ok,c,outline.getBounds());
     else outline.bindTooltip(`${s.name} 사업부지 · ${fmtArea(landArea(s))}`,{sticky:true});
   }
 }
@@ -1511,16 +1514,35 @@ function jibunSummary(ok){
   }
   return [...groups].map(([ri,j])=>`${ri} ${j.join(", ")}`).join(" · ")+(more?` 외 ${more}필지`:"");
 }
+/* 상자는 끌어서 옮길 수 있고(마우스·손가락), ×로 닫을 수 있음. 옮긴 위치와 닫음은 이 기기에 저장.
+   옮긴 상자는 원래 자리(외곽선 위쪽 가운데)까지 점선으로 이어 줌. 표시 탭에서 상자를 껐다 켜면 닫은 상자가 다시 보임 */
+const BOX_KEY="gridsite.landBox";
+let boxPrefs={}; try{ boxPrefs=JSON.parse(lsGet(BOX_KEY)||"{}")||{}; }catch(e){}
+const saveBoxPrefs=()=>lsSet(BOX_KEY,JSON.stringify(boxPrefs));
 function landBox(s,ok,c,bounds){
-  const el=document.createElement("div"); el.className="lb"; el.style.borderColor=c;
-  el.innerHTML=`<div class="t"><i style="background:${c}"></i>${esc(s.name)}</div>
-    <div>필지 ${ok.length}개 · ${esc(fmtArea(landArea(s)))}</div><div class="j">${esc(jibunSummary(ok))}</div>`;
-  el.addEventListener("click",e=>{ e.stopPropagation(); if(!landPicking) detail(s.id); });
-  return L.tooltip({permanent:true,interactive:true,direction:"top",offset:[0,-4],className:"land-box",opacity:1})
-    .setLatLng([bounds.getNorth(),bounds.getCenter().lng]).setContent(el);
+  const home=L.latLng(bounds.getNorth(),bounds.getCenter().lng), pref=boxPrefs[s.id]||{};
+  const at=pref.ll ? L.latLng(pref.ll) : home;
+  const html=`<div class="lb" style="border-color:${c}"><div class="t"><i style="background:${c}"></i><span>${esc(s.name)}</span>
+      ${pref.ll?'<button type="button" class="bx" data-act="reset" title="원래 자리로" aria-label="원래 자리로">↺</button>':""}<button type="button" class="bx" data-act="close" title="상자 닫기" aria-label="상자 닫기">×</button></div>
+    <div>필지 ${ok.length}개 · ${esc(fmtArea(landArea(s)))}</div><div class="j">${esc(jibunSummary(ok))}</div></div>`;
+  const line=pref.ll ? L.polyline([at,home],{color:c,weight:1.5,dashArray:"4 4",opacity:.9,interactive:false}).addTo(landLayer) : null;
+  const m=L.marker(at,{icon:L.divIcon({className:"land-box",html,iconSize:null}),draggable:true,autoPan:true,zIndexOffset:1000,keyboard:false}).addTo(landLayer);
+  m.on("drag",()=>{ if(line) line.setLatLngs([m.getLatLng(),home]); });
+  m.on("dragend",()=>{ const p=m.getLatLng(); boxPrefs[s.id]={...boxPrefs[s.id],ll:[+p.lat.toFixed(6),+p.lng.toFixed(6)]}; saveBoxPrefs(); renderLand(); });
+  m.on("click",e=>{
+    const act=e.originalEvent?.target?.closest?.("[data-act]")?.dataset.act;
+    if(act==="close"){ boxPrefs[s.id]={...boxPrefs[s.id],hide:true}; saveBoxPrefs(); renderLand(); return; }
+    if(act==="reset"){ const {ll,...rest}=boxPrefs[s.id]||{}; boxPrefs[s.id]=rest; saveBoxPrefs(); renderLand(); return; }
+    if(!landPicking) detail(s.id);
+  });
+  return m;
 }
 bindToggle("lvLand", on=> on?map.addLayer(landLayer):map.removeLayer(landLayer));
-bindToggle("lvLandBox", on=>{ showLandBox=on; renderLand(); });
+bindToggle("lvLandBox", on=>{
+  showLandBox=on;
+  if(on && Object.values(boxPrefs).some(p=>p.hide)){ for(const p of Object.values(boxPrefs)) delete p.hide; saveBoxPrefs(); }
+  renderLand();
+});
 map.on("zoomend",()=>{ if(showLandBox) renderLand(); });
 
 /* 붙여넣은 글에서 필지 주소를 뽑음. 엑셀 칸(탭)은 주소처럼 보이는 칸과 번지 칸만 이어 붙인다 */
