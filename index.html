@@ -99,6 +99,10 @@ body[data-role="viewer"] .admin-only{display:none!important}
 .base-tog button:last-child{border-bottom:0}
 .base-tog button.on{background:var(--accent);color:var(--accent-ink)}
 .base-tog button[data-b="lbl"]{font-weight:500;font-size:11px}
+.other-maps button{font-size:10.5px;font-weight:700;padding:6px 0}
+.other-maps button[data-m="naver"]{color:#03a94d}
+.other-maps button[data-m="kakao"]{color:#1e1e1e;background:#fee500}
+@media (prefers-color-scheme: dark){ .other-maps button[data-m="kakao"]{color:#1e1e1e} }
 .base-tog button[data-b="lbl"]:not(.on){color:var(--muted)}
 .leaflet-tooltip.land-box{padding:0;border:0;background:none;box-shadow:none}
 .leaflet-tooltip.land-box::before{display:none}
@@ -600,6 +604,42 @@ function renderBaseToggle(){
   const l=d.querySelector('[data-b="lbl"]'); l.hidden=baseKey!=="vwsat"; l.classList.toggle("on",airLabels);
 }
 baseTog=new BaseToggle().addTo(map); renderBaseToggle();
+
+/* ---------- 지금 보는 곳을 네이버·카카오 지도로 열기 ----------
+   네이버는 웹 메르카토르 미터 좌표와 확대 단계를, 카카오는 콩나물 좌표(TM 중부원점 × 2.5)와 지도 레벨을 주소에 넣는다. */
+function toWtm(lat,lng){
+  const r=Math.PI/180, aW=6378137, fW=1/298.257223563, eW2=fW*(2-fW);
+  const aB=6377397.155, fB=1/299.1528128, eB2=fB*(2-fB);
+  // WGS84 → 지구중심좌표 → 도쿄 측지계(베셀)로 3변수 이동
+  const p=lat*r, l=lng*r, N=aW/Math.sqrt(1-eW2*Math.sin(p)**2);
+  let X=N*Math.cos(p)*Math.cos(l)+146.43, Y=N*Math.cos(p)*Math.sin(l)-507.89, Z=N*(1-eW2)*Math.sin(p)-681.46;
+  const lb=Math.atan2(Y,X), q=Math.hypot(X,Y); let pb=Math.atan2(Z,q*(1-eB2));
+  for(let i=0;i<6;i++){ const Nb=aB/Math.sqrt(1-eB2*Math.sin(pb)**2); pb=Math.atan2(Z+eB2*Nb*Math.sin(pb),q); }
+  // 횡메르카토르 (원점 북위 38°, 동경 128°, 축척 0.9999, 가산 400000/600000)
+  const k0=1, p0=38*r, l0=127*r, e2=eB2, ep2=e2/(1-e2);
+  const M=f=>aB*((1-e2/4-3*e2**2/64-5*e2**3/256)*f-(3*e2/8+3*e2**2/32+45*e2**3/1024)*Math.sin(2*f)+(15*e2**2/256+45*e2**3/1024)*Math.sin(4*f)-(35*e2**3/3072)*Math.sin(6*f));
+  const Nn=aB/Math.sqrt(1-e2*Math.sin(pb)**2), T=Math.tan(pb)**2, C=ep2*Math.cos(pb)**2, A=(lb-l0)*Math.cos(pb);
+  const x=200000+k0*Nn*(A+(1-T+C)*A**3/6+(5-18*T+T*T+72*C-58*ep2)*A**5/120);
+  const y=500000+k0*(M(pb)-M(p0)+Nn*Math.tan(pb)*(A*A/2+(5-T+9*C+4*C*C)*A**4/24+(61-58*T+T*T+600*C-330*ep2)*A**6/720));
+  return [x,y];
+}
+function otherMapUrl(which){
+  const c=map.getCenter(), z=Math.round(map.getZoom()), air=AIR(baseKey);
+  if(which==="naver"){
+    const m=L.CRS.EPSG3857.project(c);
+    return `https://map.naver.com/p?c=${m.x.toFixed(2)},${m.y.toFixed(2)},${Math.min(21,Math.max(6,z))},0,0,0,dh`;
+  }
+  const [x,y]=toWtm(c.lat,c.lng), level=Math.min(14,Math.max(1,20-z));
+  return `https://map.kakao.com/?urlX=${Math.round(x*2.5)}&urlY=${Math.round(y*2.5)}&urlLevel=${level}&map_type=${air?"TYPE_SKYVIEW":"TYPE_MAP"}`;
+}
+const OtherMaps=L.Control.extend({options:{position:"topleft"},onAdd(){
+  const d=L.DomUtil.create("div","base-tog other-maps leaflet-bar");
+  d.innerHTML=`<button type="button" data-m="naver" title="지금 보는 곳을 네이버 지도로 열기">네이버</button><button type="button" data-m="kakao" title="지금 보는 곳을 카카오맵으로 열기">카카오</button>`;
+  L.DomEvent.disableClickPropagation(d);
+  d.addEventListener("click",e=>{ const m=e.target.closest("button")?.dataset.m; if(m) window.open(otherMapUrl(m),"_blank","noopener"); });
+  return d;
+}});
+new OtherMaps().addTo(map);
 const siteLayer = L.layerGroup().addTo(map);
 const landLayer = L.layerGroup();   // 사업부지: 필지(옅게)와 합친 외곽선(굵게)
 const voltLayers = {"765":L.layerGroup(),"345":L.layerGroup(),"154":L.layerGroup(),"66":L.layerGroup(),"unk":L.layerGroup()};
