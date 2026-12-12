@@ -94,6 +94,19 @@ body[data-role="viewer"] .admin-only{display:none!important}
 .lp .acts{grid-row:span 2}
 .chip.bad{background:var(--warn);color:var(--panel)}
 .land-picking #map{cursor:crosshair}
+.base-tog{display:flex;flex-direction:column;background:var(--panel)}
+.base-tog button{border:0;border-bottom:1px solid var(--line);background:var(--panel);color:var(--fg);font-size:12px;font-weight:600;padding:6px 4px;width:34px;cursor:pointer}
+.base-tog button:last-child{border-bottom:0}
+.base-tog button.on{background:var(--accent);color:var(--accent-ink)}
+.base-tog button[data-b="lbl"]{font-weight:500;font-size:11px}
+.base-tog button[data-b="lbl"]:not(.on){color:var(--muted)}
+.leaflet-tooltip.land-box{padding:0;border:0;background:none;box-shadow:none}
+.leaflet-tooltip.land-box::before{display:none}
+.land-box .lb{background:var(--panel);color:var(--fg);border:2px solid;border-radius:6px;padding:5px 8px;font-size:11px;line-height:1.45;
+  width:max-content;max-width:200px;white-space:normal;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer}
+.land-box .t{font-weight:700;font-size:12px;display:flex;align-items:center;gap:5px}
+.land-box .t i{width:8px;height:8px;border-radius:50%;flex:none}
+.land-box .j{color:var(--muted);overflow-wrap:anywhere}
 .lnew input{flex:1;min-width:0}
 #gate{position:fixed;inset:0;z-index:3000;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
 #gate form{width:100%;max-width:340px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px;display:flex;flex-direction:column;gap:12px}
@@ -216,6 +229,7 @@ input[type=password],input[type=date]{width:100%;padding:8px 10px;border:1px sol
     <h2>지적</h2>
     <div class="legend toggles">
       <label><input type="checkbox" id="lvLand" checked><i style="background:none;border:2.5px solid #c2255c;height:8px"></i>사업부지 경계</label>
+      <label><input type="checkbox" id="lvLandBox" checked><i style="background:var(--panel);border:1.5px solid #c2255c;height:9px;width:14px;border-radius:2px"></i>사업부지 정보 상자</label>
       <label><input type="checkbox" id="lvCadastre">지적도 (필지 경계)</label>
       <label><input type="checkbox" id="lvZoning">지적편집도 (용도지역)</label>
     </div>
@@ -393,7 +407,7 @@ input[type=password],input[type=date]{width:100%;padding:8px 10px;border:1px sol
     <button class="btn" id="btnKey">키 저장</button>
     <p class="hint">사이트 공통 키가 설정되어 있으면 비워 두어도 됩니다. 여기에 넣은 키는 이 기기에서만 쓰입니다. 키를 발급할 때 사이트 주소를 JavaScript SDK 도메인에 등록해야 합니다.</p>
     <h2>배경 지도</h2>
-    <select id="baseSel"><option value="vector">항목 선택 지도 (도로·하천·산·건물 켜고 끄기)</option><option value="esri">일반 지도 (Esri)</option><option value="sat">위성 사진</option><option value="osm">OpenStreetMap (웹에 올렸을 때만)</option></select>
+    <select id="baseSel"><option value="vector">항목 선택 지도 (도로·하천·산·건물 켜고 끄기)</option><option value="esri">일반 지도 (Esri)</option><option value="vwsat">브이월드 항공사진 (국내, 최신)</option><option value="sat">위성 사진 (Esri)</option><option value="osm">OpenStreetMap (웹에 올렸을 때만)</option></select>
     <h2>데이터</h2>
     <p class="hint">현장·기록·첨부는 서버에 저장되어 모든 기기에서 같이 보입니다. 이 기기에도 저장본을 두어 오프라인에서 볼 수 있고, 오프라인에서 고친 내용은 연결되면 서버에 저장됩니다. 서버에는 자동 백업이 없으니 관리자는 가끔 전체 백업 ZIP을 받아 두세요.</p>
     <button class="btn" id="btnRegrid">전력설비 다시 받기</button>
@@ -521,12 +535,25 @@ const bases = {
   sat: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Esri World Imagery"}),
   osm: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap"})
 };
+/* 브이월드 항공사진(국토지리정보원). 키는 config.json에서 받으므로 주소에 함수로 넣음. 19레벨까지 있고 그 이상은 확대해서 보여 줌 */
+const VW_WMTS="https://api.vworld.kr/req/wmts/1.0.0/{k}/{layer}/{z}/{y}/{x}.{ext}";
+const vwTiles=(layer,ext,o)=>L.tileLayer(VW_WMTS,{k:()=>cfg?.vworldKey||"",layer,ext,minZoom:6,maxNativeZoom:19,maxZoom:22,...o});
+bases.vwsat=vwTiles("Satellite","jpeg",{attribution:"항공사진: 브이월드(국토교통부)"});
+const vwLabels=vwTiles("Hybrid","png",{zIndex:8});   // 항공사진 위 지명·도로
+const AIR = k => k==="vwsat" || k==="sat";
+const LABEL_KEY="gridsite.airLabels", MAPBASE_KEY="gridsite.base.map";
+let airLabels = lsGet(LABEL_KEY)!=="0";
 let baseKey = lsGet("gridsite.base") || "vector";
+let wantVw = baseKey==="vwsat";   // 키를 받은 뒤에 항공사진으로 바꿈
+if(wantVw) baseKey = lsGet(MAPBASE_KEY) || "vector";
 if(!bases[baseKey] || (location.protocol==="file:" && baseKey==="osm") || (isOffline() && bases.vector)) baseKey = bases.vector ? "vector" : "esri";
 let curBase = null;
 function setBase(k){
   if(curBase) map.removeLayer(curBase);
   baseKey=k; curBase=bases[k].addTo(map); curBase.bringToBack?.();
+  if(!AIR(k)) lsSet(MAPBASE_KEY,k);
+  if(k==="vwsat" && airLabels) map.addLayer(vwLabels); else map.removeLayer(vwLabels);
+  renderBaseToggle();
   const sel=document.querySelector("#baseSel"); if(sel) sel.value=k;
   const note=document.querySelector("#baseNote"); if(note) note.hidden = k==="vector";
   if(k==="vector") setTimeout(function check(){ if(baseKey!=="vector" || vectorReady) return;
@@ -537,13 +564,42 @@ function setBase(k){
 }
 setBase(baseKey);
 let tileErrors = 0;
-for(const [k,l] of Object.entries(bases)) if(l && l.on && k!=="vector") l.on("tileerror",()=>{
+/* 브이월드 항공사진은 바다 등 사진이 없는 곳에서도 오류가 나므로, 한 장도 못 받았을 때만 다른 사진으로 바꿈 */
+let vwLoaded=false, vwErrors=0;
+bases.vwsat.on("tileload",()=>{ vwLoaded=true; });
+bases.vwsat.on("tileerror",()=>{
+  if(vwLoaded || baseKey!=="vwsat" || ++vwErrors<8) return;
+  vwErrors=0; setBase("sat");
+  setStatus("#infraStatus","브이월드 항공사진을 불러오지 못해 위성 사진(Esri)으로 바꿨습니다. 인증키나 인터넷 연결을 확인해 주세요.",true);
+});
+for(const [k,l] of Object.entries(bases)) if(l && l.on && k!=="vector" && k!=="vwsat") l.on("tileerror",()=>{
   if(l!==curBase || ++tileErrors<6) return;
   tileErrors=0;
   if(isOffline()){ if(bases.vector) setBase("vector"); }
   else if(k!=="esri") setBase("esri");
 });
 map.attributionControl.addAttribution("전력설비: OpenStreetMap 기여자 (ODbL)");
+const BaseToggle=L.Control.extend({options:{position:"topleft"},onAdd(){
+  const d=L.DomUtil.create("div","base-tog leaflet-bar");
+  d.innerHTML=`<button type="button" data-b="map" title="일반 지도">지도</button><button type="button" data-b="air" title="항공사진">항공</button><button type="button" data-b="lbl" title="항공사진 위에 지명 표시">지명</button>`;
+  L.DomEvent.disableClickPropagation(d);
+  d.addEventListener("click",e=>{
+    const b=e.target.closest("button")?.dataset.b; if(!b) return;
+    if(b==="map") setBase(lsGet(MAPBASE_KEY) && bases[lsGet(MAPBASE_KEY)] ? lsGet(MAPBASE_KEY) : (bases.vector?"vector":"esri"));
+    else if(b==="air") setBase(cfg?.vworldKey ? "vwsat" : "sat");
+    else { airLabels=!airLabels; lsSet(LABEL_KEY,airLabels?"1":"0"); setBase(baseKey); }
+    lsSet("gridsite.base",baseKey);
+  });
+  return d;
+}});
+var baseTog;   // setBase가 먼저 불릴 수 있어 var
+function renderBaseToggle(){
+  const d=baseTog?.getContainer(); if(!d) return;
+  d.querySelector('[data-b="map"]').classList.toggle("on",!AIR(baseKey));
+  d.querySelector('[data-b="air"]').classList.toggle("on",AIR(baseKey));
+  const l=d.querySelector('[data-b="lbl"]'); l.hidden=baseKey!=="vwsat"; l.classList.toggle("on",airLabels);
+}
+baseTog=new BaseToggle().addTo(map); renderBaseToggle();
 const siteLayer = L.layerGroup().addTo(map);
 const landLayer = L.layerGroup();   // 사업부지: 필지(옅게)와 합친 외곽선(굵게)
 const voltLayers = {"765":L.layerGroup(),"345":L.layerGroup(),"154":L.layerGroup(),"66":L.layerGroup(),"unk":L.layerGroup()};
@@ -1398,11 +1454,34 @@ function renderLand(){
     const ok=landOk(s); if(!ok.length) continue;
     const c=catColor(s.category), open=()=>{ if(!landPicking) markers.get(s.id)?.openPopup(); };
     for(const p of ok) L.polygon(toLL(p.g),{color:c,weight:1,opacity:.7,fillColor:c,fillOpacity:.18,interactive:false}).addTo(landLayer);
-    L.polygon(toLL(landUnion(s)),{color:c,weight:4,opacity:.95,fill:true,fillOpacity:0})
-      .bindTooltip(`${s.name} 사업부지 · ${fmtArea(landArea(s))}`,{sticky:true}).on("click",open).addTo(landLayer);
+    const outline=L.polygon(toLL(landUnion(s)),{color:c,weight:4,opacity:.95,fill:true,fillOpacity:0}).on("click",open).addTo(landLayer);
+    if(showLandBox && map.getZoom()>=LANDBOX_ZOOM) landBox(s,ok,c,outline.getBounds()).addTo(landLayer);
+    else outline.bindTooltip(`${s.name} 사업부지 · ${fmtArea(landArea(s))}`,{sticky:true});
   }
 }
+/* 사업부지 정보 상자: 외곽선 위쪽 가운데에 붙여 띄움(폰 화면에서 옆으로 잘리지 않게). 누르면 현장 상세 */
+const LANDBOX_ZOOM=14, LANDBOX_MAX=12;
+let showLandBox=true;
+function jibunSummary(ok){
+  const groups=new Map(); let n=0, more=0;
+  for(const p of ok){
+    const tok=(p.full||p.addr).trim().split(/\s+/), jb=tok.at(-1), ri=tok.at(-2)||"";
+    if(n>=LANDBOX_MAX){ more++; continue; }
+    if(!groups.has(ri)) groups.set(ri,[]); groups.get(ri).push(jb); n++;
+  }
+  return [...groups].map(([ri,j])=>`${ri} ${j.join(", ")}`).join(" · ")+(more?` 외 ${more}필지`:"");
+}
+function landBox(s,ok,c,bounds){
+  const el=document.createElement("div"); el.className="lb"; el.style.borderColor=c;
+  el.innerHTML=`<div class="t"><i style="background:${c}"></i>${esc(s.name)}</div>
+    <div>필지 ${ok.length}개 · ${esc(fmtArea(landArea(s)))}</div><div class="j">${esc(jibunSummary(ok))}</div>`;
+  el.addEventListener("click",e=>{ e.stopPropagation(); if(!landPicking) detail(s.id); });
+  return L.tooltip({permanent:true,interactive:true,direction:"top",offset:[0,-4],className:"land-box",opacity:1})
+    .setLatLng([bounds.getNorth(),bounds.getCenter().lng]).setContent(el);
+}
 bindToggle("lvLand", on=> on?map.addLayer(landLayer):map.removeLayer(landLayer));
+bindToggle("lvLandBox", on=>{ showLandBox=on; renderLand(); });
+map.on("zoomend",()=>{ if(showLandBox) renderLand(); });
 
 /* 붙여넣은 글에서 필지 주소를 뽑음. 엑셀 칸(탭)은 주소처럼 보이는 칸과 번지 칸만 이어 붙인다 */
 const JIBUN_RE=/^(산\s*)?\d+(-\d+)?(번지)?$/;
@@ -1982,6 +2061,7 @@ $("#btnAdmin").onclick=async e=>{
 $("#btnLogout").onclick=async()=>{ if(isAdmin() && hasPending()) await pushSites(); await sb?.auth.signOut(); lsSet(ROLE_KEY,""); location.reload(); };
 async function gate(){
   cfg=await fetchJson("config.json").catch(()=>({})); applyParcel(); initServer();
+  if(wantVw){ wantVw=false; setBase(cfg?.vworldKey ? "vwsat" : "sat"); }
   if(!sb) return setStatus("#gateStatus","서버 설정을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.",true);
   const {data:{session}}=await sb.auth.getSession();
   if(session){
